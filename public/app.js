@@ -317,6 +317,7 @@ function createOrUpdateMapFromConfig() {
     map.invalidateSize();
   }
   ensureMapLegend(map);
+  ensureSeverityControl();
   try { refreshCompanyMarkers(); } catch (e) { console.warn('refreshCompanyMarkers', e); }
 }
 function loadToken() {
@@ -4800,19 +4801,84 @@ const BLACK_PIN = ()=>pinIcon('#111');
 const COLOR_MINE = '#10b981';
 const COLOR_OTHER = '#3b82f6';
 
+/* ===================== Önem derecesi (severity) =====================
+   1 = az, 2 = orta, 3 = çok, 0 = belirtilmemiş (veritabanında NULL).
+   Derecesi olan olayın işareti dereceye göre renklenir ve harita zemininde
+   seçilebilmesi için ince koyu bir çerçeve (sev-pin) alır; olay kullanıcının
+   kendisine aitse çerçevenin dışında yeşil bir hale (sev-mine) bulunur.
+   Derecesi olmayan olaylar eski renklerini (yeşil / mavi) korur. */
+const SEVERITY = {
+  1: { color: '#eab308', key: 'severityLow' },
+  2: { color: '#f97316', key: 'severityMedium' },
+  3: { color: '#dc2626', key: 'severityHigh' },
+  0: { color: COLOR_OTHER, key: 'severityNone' }
+};
+function severityOf(evt){
+  const n = Number(evt && evt.severity);
+  return (n === 1 || n === 2 || n === 3) ? n : 0;
+}
+function severityHtml(evt){
+  const s = severityOf(evt);
+  const dot = s ? `<span class="sev-dot" style="background:${SEVERITY[s].color}"></span>` : '';
+  return `<div class="popup-body"><b>${t('severity')}:</b> ${dot}${t(SEVERITY[s].key)}</div>`;
+}
+
+// Formdaki seçim
+function getFormSeverity(){
+  const el = document.querySelector('input[name="severity"]:checked');
+  return el ? Number(el.value) : null;
+}
+function setFormSeverity(value){
+  document.querySelectorAll('input[name="severity"]').forEach(el => { el.checked = Number(el.value) === Number(value); });
+}
+
+// Haritadaki süzgeç: seçili dereceler. Hepsi seçiliyken sunucuya parametre gönderilmez.
+const __severityFilter = new Set([1, 2, 3, 0]);
+let __severityControl = null;
+function eventsAllUrl(){
+  if (__severityFilter.size === 4) return '/api/events_all';
+  return '/api/events_all?severity=' + Array.from(__severityFilter).join(',');
+}
+function ensureSeverityControl(){
+  if (__severityControl || !map) return;
+  __severityControl = L.control({ position: 'bottomleft' });
+  __severityControl.onAdd = () => {
+    const box = L.DomUtil.create('div', 'severity-filter');
+    L.DomEvent.disableClickPropagation(box);
+    L.DomEvent.disableScrollPropagation(box);
+    [3, 2, 1, 0].forEach(s => {
+      const btn = L.DomUtil.create('button', 'severity-chip', box);
+      btn.type = 'button';
+      btn.setAttribute('aria-pressed', 'true');
+      btn.innerHTML = `<span class="sev-dot" style="background:${SEVERITY[s].color}"></span><span data-i18n="${SEVERITY[s].key}">${t(SEVERITY[s].key)}</span>`;
+      btn.addEventListener('click', () => {
+        // En az bir derece seçili kalmalı
+        if (__severityFilter.has(s)) { if (__severityFilter.size === 1) return; __severityFilter.delete(s); }
+        else __severityFilter.add(s);
+        btn.setAttribute('aria-pressed', String(__severityFilter.has(s)));
+        loadExistingEvents({ publicMode: !currentUser });
+      });
+    });
+    return box;
+  };
+  __severityControl.addTo(map);
+}
+
 function iconForEvent(evt){
   const forceBlue = (window.FORCE_BLUE_MARKERS === true);
 
   const mine = forceBlue ? false : !!evt.is_mine;
-  const color = mine ? COLOR_MINE : COLOR_OTHER;
+  const sev = severityOf(evt);
+  const color = sev ? SEVERITY[sev].color : (mine ? COLOR_MINE : COLOR_OTHER);
+  const finish = (icon) => { if (sev) icon.options.className = mine ? 'sev-pin sev-mine' : 'sev-pin'; return icon; };
 
   const hasPhotos = Array.isArray(evt.photo_urls) && evt.photo_urls.length > 0;
   const hasVideos = Array.isArray(evt.video_urls) && evt.video_urls.length > 0;
 
-  if (hasPhotos && hasVideos) return playButtonIcon(color);
-  if (hasPhotos && !hasVideos) return photoCameraIcon(color);
-  if (!hasPhotos && hasVideos) return videoCameraIcon(color);
-  return pinIcon(color);
+  if (hasPhotos && hasVideos) return finish(playButtonIcon(color));
+  if (hasPhotos && !hasVideos) return finish(photoCameraIcon(color));
+  if (!hasPhotos && hasVideos) return finish(videoCameraIcon(color));
+  return finish(pinIcon(color));
 }
 
 function markerFor(e){
@@ -6990,6 +7056,7 @@ function addEventMarkerToLayer(e){
       <span class="badge ${e.is_mine ? 'mine' : 'other'}" style="margin-left:6px;">${e.is_mine ? t('mine') : t('other')}</span>
     </div>
     ${turHtml}
+    ${severityHtml(e)}
     <div class="popup-body"><b>${t('description')}:</b> ${e.description ? escapeHtml(e.description) : ''}</div>
     ${mediaHtml}
     ${currentUser ? `<div class="popup-meta"><b>${t('addedBy')}:</b> ${escapeHtml(who)}</div>` : ''}
@@ -7162,6 +7229,7 @@ function syncEventsMapWithFilteredEvents(){
         <span class="badge ${e.is_mine ? 'mine' : 'other'}" style="margin-left:6px;">${e.is_mine ? t('mine') : t('other')}</span>
       </div>
       ${turHtml}
+      ${severityHtml(e)}
       <div class="popup-body"><b>${t('description')}:</b> ${e.description ? escapeHtml(e.description) : ''}</div>
       ${mediaHtml}
       <div class="popup-meta"><b>${t('addedBy')}:</b> ${escapeHtml(who)}</div>
@@ -7541,6 +7609,7 @@ function syncRegionsEventMarkers() {
         <span class="badge ${e.is_mine ? 'mine' : 'other'}" style="margin-left:6px;">${e.is_mine ? t('mine') : t('other')}</span>
       </div>
       ${turHtml}
+      ${severityHtml(e)}
       <div class="popup-body"><b>${t('description')}:</b> ${e.description ? escapeHtml(e.description) : ''}</div>
       ${mediaHtml}
       <div class="popup-meta"><b>${t('addedBy')}:</b> ${escapeHtml(who)}</div>
@@ -7744,6 +7813,7 @@ function syncEventsMapWithSelection() {
         <span class="badge ${e.is_mine ? 'mine' : 'other'}" style="margin-left:6px;">${e.is_mine ? t('mine') : t('other')}</span>
       </div>
       ${turHtml}
+      ${severityHtml(e)}
       <div class="popup-body"><b>${t('description')}:</b> ${e.description ? escapeHtml(e.description) : ''}</div>
       ${mediaHtml}
       <div class="popup-meta"><b>${t('addedBy')}:</b> ${escapeHtml(who)}</div>
@@ -11598,6 +11668,7 @@ function recreatePopupContent(evt, marker, opts = {}) {
       <span class="badge ${evt.is_mine ? 'mine' : 'other'}" style="margin-left:6px;">${evt.is_mine ? t('mine') : t('other')}</span>
     </div>
     ${turHtml}
+    ${severityHtml(evt)}
     <div class="popup-body"><b>${t('description')}:</b> ${evt.description ? escapeHtml(evt.description) : ''}</div>
     ${mediaHtml}
     ${currentUser ? `<div class="popup-meta"><b>${t('addedBy')}:</b> ${escapeHtml(who)}</div>` : ''}
@@ -11675,7 +11746,7 @@ async function loadExistingEvents(opts = {}) {
     }
   }
   try {
-    const resp = await fetch('/api/events_all');
+    const resp = await fetch(eventsAllUrl());
     if (!resp.ok) throw 0;
     let events = await resp.json();
 
@@ -11749,6 +11820,7 @@ async function loadExistingEvents(opts = {}) {
           <span class="badge ${e2.is_mine ? 'mine' : 'other'}" style="margin-left:6px;">${e2.is_mine ? t('mine') : t('other')}</span>
         </div>
         ${turHtml}
+        ${severityHtml(e2)}
         <div class="popup-body"><b>${t('description')}:</b> ${e2.description ? escapeHtml(e2.description) : ''}</div>
         ${mediaHtml}
         ${publicMode ? '' : `<div class="popup-meta"><b>${t('addedBy')}:</b> ${escapeHtml(who)}</div>`}
@@ -11824,6 +11896,7 @@ function beginEdit(evt){
 
   if (sel) sel.value = evt.event_type_id ? String(evt.event_type_id) : '';
   if (ac)  ac.value  = evt.description || '';
+  setFormSeverity(evt.severity);
   if (lat) lat.value = String(Number(evt.latitude));
   if (lng) lng.value = String(Number(evt.longitude));
 
@@ -11902,6 +11975,7 @@ function resetEdit(){
   const lng = qs('#lng'); 
   const sel = qs('#event_type');
   if (ac) ac.value = ''; 
+  setFormSeverity(null);
   if (lat) lat.value = ''; 
   if (lng) lng.value = '';
   if (sel) {
@@ -11957,6 +12031,7 @@ async function submitOlay(){
   const payload = {
     event_type: sel && sel.value ? parseInt(sel.value, 10) : null,
     description: ac ? ac.value.trim() : '',
+    severity: getFormSeverity(),
     latitude: lat ? parseFloat(lat.value) : NaN,
     longitude: lng ? parseFloat(lng.value) : NaN,
     photo_urls: Array.isArray(photoUrls) ? photoUrls : (photoUrls ? [photoUrls] : []),
@@ -11979,6 +12054,9 @@ async function submitOlay(){
     return setError(errEl, t('pleaseEnterLocation'));
   if (!payload.event_type) 
     return setError(errEl, t('pleaseSelectEventType'));
+  // Yeni olayda derece zorunlu; derecesi olmayan eski bir olay düzenlenirken boş kalabilir.
+  if (!editingEventId && payload.severity == null)
+    return setError(errEl, t('pleaseSelectSeverity'));
 
   // Grid boundary check (if polygon/grid configured)
   if (APP_CONFIG.polygonTable) {

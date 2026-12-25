@@ -6163,3 +6163,35 @@ path.grid-selected{ filter:drop-shadow(0 0 4px rgba(245,158,11,.75)); }
   text-overflow:clip;
   vertical-align:middle;
 }
+
+/* ===================== Severity (önem derecesi) ===================== */
+.severity-label{ margin-top:6px; font-weight:600; }
+.severity-options{ display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; margin:4px 0 6px; }
+.severity-option{
+  display:flex; flex-direction:column; gap:2px; margin:0; padding:8px;
+  border:2px solid var(--border); border-radius:10px; cursor:pointer; text-align:center;
+}
+.severity-option small{ color:var(--muted); font-weight:400; line-height:1.25; }
+.severity-option input{ position:absolute; opacity:0; width:1px; height:1px; }
+.severity-option.sev-1{ --sev:#eab308; }
+.severity-option.sev-2{ --sev:#f97316; }
+.severity-option.sev-3{ --sev:#dc2626; }
+.severity-option b::before{
+  content:''; display:inline-block; width:10px; height:10px; margin-right:6px;
+  border-radius:50%; background:var(--sev);
+}
+.severity-option:has(input:checked){ border-color:var(--sev); background:color-mix(in srgb, var(--sev) 14%, transparent); }
+.severity-option:has(input:focus-visible){ outline:2px solid #2563eb; outline-offset:2px; }
+
+.sev-dot{ display:inline-block; width:10px; height:10px; margin-right:6px; border-radius:50%; }
+/* İnce koyu çerçeve: sarı ve turuncu işaretler, haritadaki sarı-turuncu yolların üzerinde de seçilsin */
+.sev-pin svg{ overflow:visible; }
+.sev-pin svg [fill^="#"]{ stroke:#1f2937; stroke-width:1.1; stroke-linejoin:round; }
+.sev-mine svg{ filter:drop-shadow(0 0 1.5px #10b981) drop-shadow(0 0 1.5px #10b981); }
+
+.severity-filter{ display:flex; flex-wrap:wrap; gap:6px; max-width:calc(100vw - 110px); }
+.severity-chip{
+  display:inline-flex; align-items:center; padding:7px 10px; font-size:13px; line-height:1;
+  color:var(--text); background:var(--surface, #fff); border:1px solid var(--border); border-radius:999px; cursor:pointer;
+}
+.severity-chip[aria-pressed="false"]{ opacity:.6; text-decoration:line-through; }

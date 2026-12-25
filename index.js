@@ -477,6 +477,23 @@ function normalizeDirection(raw) {
   return d;
 }
 
+// severity (önem derecesi): 1 = az, 2 = orta, 3 = çok, null = belirtilmemiş.
+// Geçersiz bir değer gelirse undefined döner; çağıran taraf 400 yanıtı verir.
+function normalizeSeverity(raw) {
+  if (raw == null || raw === '') return null;
+  const n = Number(raw);
+  return (n === 1 || n === 2 || n === 3) ? n : undefined;
+}
+
+// GET /api/events_all?severity=2,3 süzgeci. 0 = derecesi belirtilmemiş olaylar.
+// Parametre yoksa null (süzme yok), geçersizse undefined döner.
+function parseSeverityFilter(raw) {
+  if (raw == null || raw === '') return null;
+  const list = String(raw).split(',').map(s => s.trim());
+  if (!list.every(s => /^[0-3]$/.test(s))) return undefined;
+  return [...new Set(list.map(Number))];
+}
+
 // İsim veritabanına kullanıcının yazdığı haliyle (baş/son boşluklar silinerek) kaydedilir.
 // İsim ZORUNLU DEĞİLDİR: boş bırakılırsa null. (Soyisim artık alınmıyor.)
 function cleanName(raw) {
@@ -3051,7 +3068,7 @@ const EVENT_OWN_COLUMNS = new Set([
   'created_by_name', 'created_by_role_name', 'created_by_id', 'active',
   'deactivated_by_name', 'deactivated_by_role_name', 'deactivated_by_id', 'deactivated_at',
   'created_at', 'updated_by_name', 'updated_by_role_name', 'updated_by_id', 'updated_at',
-  'photo_urls', 'video_urls', 'num_agrees', 'last_agreed_date', 'direction',
+  'photo_urls', 'video_urls', 'num_agrees', 'last_agreed_date', 'direction', 'severity',
   // eski sürüm sütunları
   'photo', 'video', 'photo_url', 'video_url', 'num_likes', 'liked_ids', 'agreed_ids',
   'event_type_name', 'event_type_good', 'event_type_name_translations', 'public_', 'p_id'
@@ -3474,6 +3491,17 @@ async function ensureDbSqlHelpers() {
       IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'event_direction_range_chk') THEN
         ALTER TABLE public.event ADD CONSTRAINT event_direction_range_chk
           CHECK (direction IS NULL OR (direction >= 0 AND direction < 360));
+      END IF;
+    END $$;`);
+
+  // severity: kullanıcının girdiği önem derecesi (1 = az, 2 = orta, 3 = çok).
+  // Bu özellikten önce eklenen olaylarda NULL kalır (belirtilmemiş).
+  await run('event add severity', `ALTER TABLE public.event ADD COLUMN IF NOT EXISTS severity smallint`);
+  await run('event severity check', `
+    DO $$ BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'event_severity_range_chk') THEN
+        ALTER TABLE public.event ADD CONSTRAINT event_severity_range_chk
+          CHECK (severity IS NULL OR severity BETWEEN 1 AND 3);
       END IF;
     END $$;`);
   await run('event backfill last_agreed_date',     `UPDATE public.event SET last_agreed_date = created_at WHERE last_agreed_date IS NULL AND created_at IS NOT NULL`);
@@ -4748,6 +4776,11 @@ app.get('/api/events_all', tryAuth, async (req, res) => {
     }
   }
 
+  const severityFilter = parseSeverityFilter(req.query.severity);
+  if (severityFilter === undefined) {
+    return res.status(400).json({ error: 'gecersiz_severity', message: getErrorMessage(req, 'gecersiz_severity') });
+  }
+
   try {
     // Deactivate any time-dependent events whose lifetime has elapsed so they
     // dynamically disappear from the map and the query below (active=true only).
@@ -4770,6 +4803,7 @@ app.get('/api/events_all', tryAuth, async (req, res) => {
         l.valid_time          AS event_type_valid_time,
         o.description,
         o.direction,
+        o.severity,
         o.created_by_id              AS created_by_id,
         o.created_by_name            AS created_by_username,
         o.created_by_role_name       AS created_by_role_name,
@@ -4788,9 +4822,10 @@ app.get('/api/events_all', tryAuth, async (req, res) => {
       FROM event o
       LEFT JOIN event_type l ON l.event_type_id = o.event_type
       WHERE COALESCE(o.active, true) = true
+        AND ($4::int[] IS NULL OR COALESCE(o.severity, 0) = ANY($4::int[]))
       ORDER BY o.event_id DESC
       `,
-      [myId, myUser, myId]
+      [myId, myUser, myId, severityFilter]
     );
 
     let rows = r.rows.map((row) => {
@@ -5244,6 +5279,7 @@ app.get('/api/me/posts', requireAuth, async (req, res) => {
         l.event_type_name_translations AS event_type_name_translations,
          COALESCE(l.time_dependent,false) AS event_type_time_dependent,
          o.description,
+         o.severity,
          o.created_at,
          o.deactivated_at,
          COALESCE(o.active,true) AS active,
@@ -5327,7 +5363,8 @@ app.get('/api/me/export', requireAuth, async (req, res) => {
               o.video_urls,
               COALESCE(o.num_agrees, 0)      AS num_agrees,
               o.last_agreed_date             AS last_agreed_date,
-              o.direction                    AS direction${pkSelect}
+              o.direction                    AS direction,
+              o.severity                     AS severity${pkSelect}
          FROM event o
          LEFT JOIN event_type l ON l.event_type_id = o.event_type
         WHERE o.created_by_id = $1
@@ -5384,6 +5421,7 @@ app.get('/api/me/export', requireAuth, async (req, res) => {
           num_agrees: r.num_agrees,
           last_agreed_date: r.last_agreed_date ?? null,                     // son katılım tarihi
           direction: r.direction != null ? Number(r.direction) : null,   // derece, kuzeyden saat yönünde
+          severity: r.severity ?? null,                                  // 1 az, 2 orta, 3 çok
           // Aggregation layer PK sütunları (gizlilik kapalıyken sonda; açıkken konum alanlarının yerinde)
           ...Object.fromEntries(pkCols.map((p, i) => [p.name, r[`__pk_${i}`] ?? null]))
         }
@@ -5624,7 +5662,8 @@ app.get('/api/open-data/export', async (req, res) => {
               e.created_at,
               e.photo_urls,
               COALESCE(e.num_agrees, 0)   AS num_agrees,
-              e.direction                 AS direction
+              e.direction                 AS direction,
+              e.severity                  AS severity
          FROM public.event e
          JOIN public.event_type o ON o.event_type_id = e.event_type
         WHERE COALESCE(e.active, true) = true
@@ -5660,7 +5699,8 @@ app.get('/api/open-data/export', async (req, res) => {
         created_at: r.created_at ?? null,
         photo_urls: photos,                      // ZIP içindeki photos/ dosya adları
         num_agrees: r.num_agrees,
-        direction: r.direction != null ? Number(r.direction) : null   // derece, kuzeyden saat yönünde
+        direction: r.direction != null ? Number(r.direction) : null,   // derece, kuzeyden saat yönünde
+        severity: r.severity ?? null                                   // 1 az, 2 orta, 3 çok
       };
       return {
         type: 'Feature',
@@ -6172,6 +6212,10 @@ app.post('/api/submit_olay', requireAuth, async (req, res) => {
     if (!Number.isFinite(lat) || !Number.isFinite(lng))
       return res.status(400).json({ error: 'gecersiz_koordinat', message: getErrorMessage(req, 'gecersiz_koordinat') });
 
+    const severity = normalizeSeverity(req.body?.severity);
+    if (severity === undefined)
+      return res.status(400).json({ error: 'gecersiz_severity', message: getErrorMessage(req, 'gecersiz_severity') });
+
     // Sınır (file modu) kontrolü: sınır dışına veri eklenemez.
     // Aggregation modu zaten aşağıdaki polygon-PK mantığıyla kısıtlanır (mevcut davranış korunur).
     if (BOUNDARY_MODE === 'file') {
@@ -6210,7 +6254,7 @@ app.post('/api/submit_olay', requireAuth, async (req, res) => {
     let pkColumns = '';
     let pkPlaceholders = '';
     const pkVals = [];
-    let pkIdx = 11; // next placeholder index after $10 (direction)
+    let pkIdx = 12; // next placeholder index after $11 (severity)
 
     if (POLYGON_PKS.length > 0 && POLYGON_TABLE) {
       // Find which polygon contains this point and get its PK values
@@ -6244,12 +6288,12 @@ app.post('/api/submit_olay', requireAuth, async (req, res) => {
     const ins = await pool.query(
       `INSERT INTO event (latitude, longitude, event_type, description, geom,
                          created_by_name, created_by_role_name, created_by_id, active,
-                         photo_urls, video_urls, last_agreed_date, direction${pkColumns})
+                         photo_urls, video_urls, last_agreed_date, direction, severity${pkColumns})
        VALUES ($1,$2,$3,$4, ST_SetSRID(ST_MakePoint($2,$1),4326),
                $5, $6, $7, true,
-               $8::text, $9::text, now(), $10${pkPlaceholders})
+               $8::text, $9::text, now(), $10, $11${pkPlaceholders})
        RETURNING event_id`,
-      [lat, lng, olayTuruId, description ?? null, req.user.username, req.user.role, req.user.id, toJsonText(photoUrls), toJsonText(videoUrls), direction, ...pkVals]
+      [lat, lng, olayTuruId, description ?? null, req.user.username, req.user.role, req.user.id, toJsonText(photoUrls), toJsonText(videoUrls), direction, severity, ...pkVals]
     );
     const event_id = ins.rows[0].event_id;
 
@@ -6259,7 +6303,7 @@ app.post('/api/submit_olay', requireAuth, async (req, res) => {
     // Yeni olay eklendi → ekleyen kullanıcının istatistiklerini güncelle
     try { await recomputeUserStats(req.user.id); } catch {}
 
-    res.json({ success: true, event_id, photo_urls: photoUrls, video_urls: videoUrls, direction });
+    res.json({ success: true, event_id, photo_urls: photoUrls, video_urls: videoUrls, direction, severity });
   } catch (e) {
     console.error('submit_olay error:', e);
     res.status(500).json({ error: 'veritabani_hatasi', message: getErrorMessage(req, 'veritabani_hatasi') });
@@ -6345,6 +6389,12 @@ app.patch('/api/event/:id', requireAuth, async (req, res) => {
   if (description !== undefined) {
     fields.push(`description=$${idx++}`);
     vals.push(description ?? null);
+  }
+  if (req.body?.severity !== undefined) {
+    const severity = normalizeSeverity(req.body.severity);
+    if (severity === undefined) return res.status(400).json({ error: 'gecersiz_severity', message: getErrorMessage(req, 'gecersiz_severity') });
+    fields.push(`severity=$${idx++}`);
+    vals.push(severity);
   }
   if (fields.length === 0) return res.status(400).json({ error: 'alan_yok', message: getErrorMessage(req, 'alan_yok') });
 
@@ -7235,7 +7285,8 @@ app.post('/api/admin/events/export', adminOnly, async (req, res) => {
               o.updated_at,
               COALESCE(o.num_agrees, 0)      AS num_agrees,
               o.last_agreed_date,
-              o.direction
+              o.direction,
+              o.severity
          FROM public.event o
          LEFT JOIN public.event_type l ON l.event_type_id = o.event_type
         WHERE COALESCE(o.active, true) = true
@@ -7285,7 +7336,8 @@ app.post('/api/admin/events/export', adminOnly, async (req, res) => {
         updated_at: r.updated_at ?? null,
         num_agrees: r.num_agrees,
         last_agreed_date: r.last_agreed_date ?? null,
-        direction: r.direction != null ? Number(r.direction) : null   // derece, kuzeyden saat yönünde
+        direction: r.direction != null ? Number(r.direction) : null,   // derece, kuzeyden saat yönünde
+        severity: r.severity ?? null                                   // 1 az, 2 orta, 3 çok
       });
       return {
         type: 'Feature',

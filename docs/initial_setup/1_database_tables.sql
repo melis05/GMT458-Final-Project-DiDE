@@ -146,10 +146,16 @@ ALTER TABLE public.event_type ADD COLUMN IF NOT EXISTS valid_time     double pre
 ALTER TABLE public.event ADD COLUMN IF NOT EXISTS num_agrees       integer DEFAULT 0;
 ALTER TABLE public.event ADD COLUMN IF NOT EXISTS last_agreed_date timestamptz;
 ALTER TABLE public.event ADD COLUMN IF NOT EXISTS direction        double precision;
+-- severity: how serious the reported problem is (1 = low, 2 = medium, 3 = high; NULL = not specified)
+ALTER TABLE public.event ADD COLUMN IF NOT EXISTS severity         smallint;
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'event_direction_range_chk') THEN
     ALTER TABLE public.event ADD CONSTRAINT event_direction_range_chk
       CHECK (direction IS NULL OR (direction >= 0 AND direction < 360));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'event_severity_range_chk') THEN
+    ALTER TABLE public.event ADD CONSTRAINT event_severity_range_chk
+      CHECK (severity IS NULL OR severity BETWEEN 1 AND 3);
   END IF;
 END $$;
 

@@ -557,6 +557,13 @@
         <label for="event_type" data-i18n="eventType">Event Type</label>
         <select id="event_type"><option value="" data-i18n="pleaseSelect">-- Select --</option></select>
 
+        <div id="severity-label" class="severity-label" data-i18n="severity">Severity</div>
+        <div id="severity-options" class="severity-options" role="radiogroup" aria-labelledby="severity-label">
+          <label class="severity-option sev-1"><input type="radio" name="severity" value="1" /><b data-i18n="severityLow">Low</b><small data-i18n="severityLowHint">Small, a single spot</small></label>
+          <label class="severity-option sev-2"><input type="radio" name="severity" value="2" /><b data-i18n="severityMedium">Medium</b><small data-i18n="severityMediumHint">Clearly noticeable</small></label>
+          <label class="severity-option sev-3"><input type="radio" name="severity" value="3" /><b data-i18n="severityHigh">High</b><small data-i18n="severityHighHint">Widespread, needs action now</small></label>
+        </div>
+
         <label for="aciklama" style="margin-top:6px;" data-i18n="description">Description</label>
         <textarea id="aciklama" rows="4" data-i18n-placeholder="enterDescriptionPlaceholder" style="resize:none;"></textarea>
 
