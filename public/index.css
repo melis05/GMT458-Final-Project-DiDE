@@ -6195,3 +6195,31 @@ path.grid-selected{ filter:drop-shadow(0 0 4px rgba(245,158,11,.75)); }
   color:var(--text); background:var(--surface, #fff); border:1px solid var(--border); border-radius:999px; cursor:pointer;
 }
 .severity-chip[aria-pressed="false"]{ opacity:.6; text-decoration:line-through; }
+
+/* ===================== Hotspots (yoğun bölgeler, DBSCAN) ===================== */
+.hotspot-control{ display:flex; flex-direction:column; align-items:flex-start; gap:6px; }
+.hotspot-control.hidden, .hotspot-panel.hidden{ display:none; }
+#hotspot-toggle{ font-weight:600; }
+#hotspot-toggle[aria-expanded="true"]{ color:#fff; background:#991b1b; border-color:#991b1b; }
+.hotspot-panel{
+  width:min(290px, calc(100vw - 24px)); padding:12px; font-size:13px; color:var(--text);
+  background:var(--surface, #fff); border:1px solid var(--border); border-radius:12px; box-shadow:0 4px 16px rgba(0,0,0,.15);
+}
+.hotspot-panel small{ color:var(--muted); }
+.hotspot-row{ display:grid; grid-template-columns:78px 1fr 42px; align-items:center; gap:8px; margin:0 0 6px; font-weight:400; }
+.hotspot-row input{ width:100%; min-width:0; padding:0; }
+.hotspot-row output{ text-align:right; font-variant-numeric:tabular-nums; }
+#hotspot-type{ width:100%; margin-bottom:8px; padding:6px 8px; font-size:13px; }
+.hotspot-list{ list-style:none; margin:0 0 8px; padding:0; max-height:32vh; overflow-y:auto; }
+.hotspot-list button{
+  display:grid; grid-template-columns:auto 1fr; gap:2px 10px; width:100%; padding:7px 4px;
+  color:inherit; background:none; border:0; border-top:1px solid var(--border); text-align:left; cursor:pointer;
+}
+.hotspot-list button:hover{ background:var(--bg-soft); }
+.hotspot-list button > span:nth-child(2){ text-align:right; color:var(--muted); }
+.hotspot-dots{ grid-column:1 / -1; display:flex; gap:12px; }
+.hotspot-empty{ padding:8px 0; color:var(--muted); }
+.leaflet-tooltip.hotspot-rank{
+  padding:2px 8px; font-weight:700; color:#fff; background:#991b1b; border:2px solid #fff; border-radius:999px; box-shadow:none;
+}
+.leaflet-tooltip.hotspot-rank::before{ display:none; }

@@ -318,6 +318,7 @@ function createOrUpdateMapFromConfig() {
   }
   ensureMapLegend(map);
   ensureSeverityControl();
+  ensureHotspotControl();
   try { refreshCompanyMarkers(); } catch (e) { console.warn('refreshCompanyMarkers', e); }
 }
 function loadToken() {
@@ -4862,6 +4863,120 @@ function ensureSeverityControl(){
     return box;
   };
   __severityControl.addTo(map);
+}
+
+/* ===================== Yoğun bölgeler (DBSCAN) =====================
+   Hesap sunucuda yapılır (GET /api/hotspots); burada yalnızca ayarlar, liste ve
+   haritadaki alanlar yönetilir. Sadece giriş yapmış kullanıcıya gösterilir. */
+let __hotspotControl = null;
+let __hotspotLayer = null;
+let __hotspotOpen = false;
+let __hotspotSeq = 0;          // geç gelen eski yanıtları yok saymak için
+let __hotspotTypesKey = '';
+
+function ensureHotspotControl(){
+  if (__hotspotControl || !map) return;
+  __hotspotLayer = L.layerGroup().addTo(map);
+  __hotspotControl = L.control({ position: 'bottomleft' });
+  __hotspotControl.onAdd = () => {
+    const box = L.DomUtil.create('div', 'hotspot-control hidden');
+    L.DomEvent.disableClickPropagation(box);
+    L.DomEvent.disableScrollPropagation(box);
+    box.innerHTML = `
+      <div id="hotspot-panel" class="hotspot-panel hidden">
+        <label class="hotspot-row"><span data-i18n="hotspotDistance">${t('hotspotDistance')}</span>
+          <input id="hotspot-eps" type="range" min="10" max="100" step="5" value="25" /><output id="hotspot-eps-value">25 m</output></label>
+        <label class="hotspot-row"><span data-i18n="hotspotMinEvents">${t('hotspotMinEvents')}</span>
+          <input id="hotspot-min" type="range" min="2" max="20" step="1" value="5" /><output id="hotspot-min-value">5</output></label>
+        <select id="hotspot-type" data-i18n-aria-label="eventType" aria-label="${t('eventType')}"></select>
+        <ol id="hotspot-list" class="hotspot-list" aria-live="polite"></ol>
+        <small data-i18n="hotspotHelp">${t('hotspotHelp')}</small>
+      </div>
+      <button type="button" id="hotspot-toggle" class="severity-chip" aria-expanded="false" aria-controls="hotspot-panel" data-i18n="hotspots">${t('hotspots')}</button>`;
+    const el = (id) => box.querySelector('#' + id);
+    el('hotspot-toggle').addEventListener('click', () => {
+      __hotspotOpen = !__hotspotOpen;
+      el('hotspot-toggle').setAttribute('aria-expanded', String(__hotspotOpen));
+      el('hotspot-panel').classList.toggle('hidden', !__hotspotOpen);
+      refreshHotspots();
+    });
+    el('hotspot-eps').addEventListener('input', () => { el('hotspot-eps-value').textContent = el('hotspot-eps').value + ' m'; });
+    el('hotspot-min').addEventListener('input', () => { el('hotspot-min-value').textContent = el('hotspot-min').value; });
+    ['hotspot-eps', 'hotspot-min', 'hotspot-type'].forEach(id => el(id).addEventListener('change', refreshHotspots));
+    return box;
+  };
+  __hotspotControl.addTo(map);
+  window.addEventListener('languagechange', () => { __hotspotTypesKey = ''; refreshHotspots(); });
+}
+
+// Olaylar her yüklendiğinde çağrılır: giriş durumuna göre düğmeyi gösterir, açıksa bölgeleri yeniler.
+function syncHotspots(loggedIn){
+  if (!__hotspotControl) return;
+  __hotspotControl.getContainer().classList.toggle('hidden', !loggedIn);
+  if (!loggedIn && __hotspotOpen) { qs('#hotspot-toggle')?.click(); return; }
+  refreshHotspots();
+}
+
+async function fillHotspotTypes(){
+  const sel = qs('#hotspot-type');
+  if (!sel || __hotspotTypesKey) return;
+  const r = await fetch('/api/event_types');
+  if (!r.ok) return;
+  const types = (await r.json()).filter(x => x.is_point !== false);
+  const current = sel.value;
+  sel.innerHTML = `<option value="">${t('hotspotAllTypes')}</option>` +
+    types.map(x => `<option value="${Number(x.event_type_id)}">${escapeHtml(etName(x))}</option>`).join('');
+  sel.value = current;
+  if (sel.selectedIndex < 0) sel.value = '';
+  __hotspotTypesKey = 'ready';
+}
+
+async function refreshHotspots(){
+  if (!__hotspotLayer) return;
+  const seq = ++__hotspotSeq;
+  if (!__hotspotOpen) { __hotspotLayer.clearLayers(); return; }
+  const list = qs('#hotspot-list');
+  try {
+    await fillHotspotTypes();
+    const params = new URLSearchParams({ eps: qs('#hotspot-eps').value, min: qs('#hotspot-min').value });
+    if (qs('#hotspot-type').value) params.set('type', qs('#hotspot-type').value);
+    if (__severityFilter.size < 4) params.set('severity', Array.from(__severityFilter).join(','));
+    const r = await fetch('/api/hotspots?' + params);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const data = await r.json();
+    if (seq !== __hotspotSeq || !__hotspotOpen) return;
+    drawHotspots(data.features, list);
+  } catch (e) {
+    console.error('refreshHotspots error:', e);
+    if (seq !== __hotspotSeq) return;
+    __hotspotLayer.clearLayers();
+    if (list) list.innerHTML = `<li class="hotspot-empty">${t('hotspotFailed')}</li>`;
+  }
+}
+
+function drawHotspots(features, list){
+  __hotspotLayer.clearLayers();
+  list.innerHTML = features.length ? '' : `<li class="hotspot-empty">${t('hotspotNone')}</li>`;
+  const top = features.length ? features[0].properties.priority : 1;
+  features.forEach(f => {
+    const p = f.properties;
+    // En öncelikli bölge en koyu görünür. interactive:false → bölgenin içine tıklayınca yine olay eklenebilir.
+    const area = L.geoJSON(f, { interactive: false, style: {
+      color: '#991b1b', weight: 2, fillColor: '#dc2626', fillOpacity: 0.12 + 0.33 * (p.priority / top)
+    } }).addTo(__hotspotLayer);
+    area.eachLayer(l => l.bindTooltip(String(p.rank), { permanent: true, direction: 'center', className: 'hotspot-rank' }));
+
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    const dots = [[3, p.high], [2, p.medium], [1, p.low], [0, p.unspecified]]
+      .filter(([, n]) => n > 0)
+      .map(([s, n]) => `<span title="${t(SEVERITY[s].key)}"><span class="sev-dot" style="background:${SEVERITY[s].color}"></span>${n}</span>`).join('');
+    btn.innerHTML = `<b>${t('hotspotRegion')} ${p.rank}</b><span>${p.event_count} ${t('hotspotEvents')} · ${t('hotspotPriority')} ${p.priority}</span><span class="hotspot-dots">${dots}</span>`;
+    btn.addEventListener('click', () => map.fitBounds(area.getBounds(), { maxZoom: 18, padding: [40, 40] }));
+    li.appendChild(btn);
+    list.appendChild(li);
+  });
 }
 
 function iconForEvent(evt){
@@ -11734,6 +11849,7 @@ function normalizeUploadUrl(u){
 
 async function loadExistingEvents(opts = {}) {
   const publicMode = !!opts.publicMode;
+  syncHotspots(!publicMode && !!currentUser);
   
   if (publicMode) {
     const showGood = boolFromConfigValue(APP_CONFIG.showGoodEventsOnLogin);

@@ -4746,6 +4746,89 @@ app.get('/api/public/event_types', async (req, res) => {
   }
 });
 
+/* =============== Yoğun bölgeler (DBSCAN) ===============
+   GET /api/hotspots?eps=25&min=5&type=1&severity=2,3
+     eps      : komşuluk mesafesi, metre (5–200)
+     min      : bir noktanın eps çevresinde, kendisi dahil, en az kaç olay olmalı (2–50)
+     type     : yalnızca bu olay türü (isteğe bağlı)
+     severity : /api/events_all ile aynı süzgeç (isteğe bağlı)
+
+   Mesafenin gerçekten metre olması için noktalar, verinin bulunduğu UTM dilimine
+   dönüştürülür (derece cinsinden 4326 ile DBSCAN anlamlı bir mesafe vermez).
+   Öncelik puanı = olayların derecelerinin toplamı (az 1, orta 2, çok 3; belirtilmemiş 1).
+   Bölgeler bu puana göre büyükten küçüğe sıralanır. */
+function parseIntInRange(raw, fallback, min, max) {
+  if (raw == null || raw === '') return fallback;
+  if (!/^\d+$/.test(String(raw))) return undefined;
+  const n = Number(raw);
+  return (n >= min && n <= max) ? n : undefined;
+}
+
+app.get('/api/hotspots', requireAuth, async (req, res) => {
+  const eps = parseIntInRange(req.query.eps, 25, 5, 200);
+  const min = parseIntInRange(req.query.min, 5, 2, 50);
+  const type = parseIntInRange(req.query.type, null, 1, 2147483647);
+  const severityFilter = parseSeverityFilter(req.query.severity);
+  if ([eps, min, type, severityFilter].includes(undefined)) {
+    return res.status(400).json({ error: 'gecersiz_hotspot', message: getErrorMessage(req, 'gecersiz_hotspot') });
+  }
+
+  try {
+    await deactivateExpiredEvents();
+    const { rows } = await pool.query(
+      `
+      WITH src AS (
+        SELECT o.severity, o.geom
+          FROM public.event o
+          JOIN public.event_type l ON l.event_type_id = o.event_type
+         WHERE COALESCE(o.active, true) = true
+           AND o.geom IS NOT NULL
+           AND ($3::int IS NULL OR o.event_type = $3::int)
+           AND ($4::int[] IS NULL OR COALESCE(o.severity, 0) = ANY($4::int[]))
+      ),
+      utm AS (   -- 326xx: kuzey yarımküre, 327xx: güney yarımküre
+        SELECT (CASE WHEN avg(ST_Y(geom)) >= 0 THEN 32600 ELSE 32700 END
+                + floor((avg(ST_X(geom)) + 180) / 6)::int + 1) AS srid
+          FROM src
+      ),
+      pts AS (
+        SELECT src.severity, ST_Transform(src.geom, utm.srid) AS g FROM src CROSS JOIN utm
+      ),
+      clustered AS (
+        SELECT severity, g,
+               ST_ClusterDBSCAN(g, eps := $1::float8, minpoints := $2::int) OVER () AS cid
+          FROM pts
+      )
+      SELECT count(*)::int                                   AS event_count,
+             sum(COALESCE(severity, 1))::int                 AS priority,
+             (count(*) FILTER (WHERE severity = 3))::int     AS high,
+             (count(*) FILTER (WHERE severity = 2))::int     AS medium,
+             (count(*) FILTER (WHERE severity = 1))::int     AS low,
+             (count(*) FILTER (WHERE severity IS NULL))::int AS unspecified,
+             ST_AsGeoJSON(ST_Transform(ST_Buffer(ST_ConvexHull(ST_Collect(g)), $1::float8 / 2), 4326), 6) AS area
+        FROM clustered
+       WHERE cid IS NOT NULL            -- NULL: hiçbir bölgeye girmeyen dağınık noktalar
+       GROUP BY cid
+       ORDER BY priority DESC, event_count DESC, cid
+      `,
+      [eps, min, type, severityFilter]
+    );
+
+    res.json({
+      type: 'FeatureCollection',
+      features: rows.map(({ area, ...props }, i) => ({
+        type: 'Feature',
+        geometry: JSON.parse(area),
+        properties: { rank: i + 1, ...props }
+      })),
+      metadata: { method: 'DBSCAN', eps_m: eps, min_points: min }
+    });
+  } catch (e) {
+    console.error('GET /api/hotspots error:', e);
+    res.status(500).json({ error: 'veritabani_hatasi', message: getErrorMessage(req, 'veritabani_hatasi') });
+  }
+});
+
 app.get('/api/event_types', requireAuth, async (req, res) => {
   try {
     const r = await pool.query(`
