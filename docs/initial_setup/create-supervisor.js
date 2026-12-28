@@ -1,13 +1,11 @@
 // create-supervisor.js
-// Creates a supervisor account with two-factor authentication (2FA) in the database set in .env.
+// Creates a supervisor account with two-factor authentication (2FA) in the database set in .env (or DATABASE_URL).
 // It asks for a password, stores only its bcrypt hash and shows a QR code for an authenticator app.
 // Start the site once (npm start) before running this, so that the database triggers exist.
 //
 //   node docs/initial_setup/create-supervisor.js <username>
-const path = require('path');
 const readline = require('readline');
-require('dotenv').config({ path: path.join(__dirname, '..', '..', '.env'), quiet: true });
-const { Client } = require('pg');
+const createClient = require('./db-client');
 const speakeasy = require('speakeasy');
 const qrcode = require('qrcode-terminal');
 
@@ -31,7 +29,7 @@ async function main() {
     throw new Error('Usage: node docs/initial_setup/create-supervisor.js <username>');
   }
 
-  const client = new Client();   // PGHOST, PGUSER, PGPASSWORD, PGDATABASE
+  const client = createClient();
   await client.connect();
   try {
     const existing = await client.query('SELECT 1 FROM public.users WHERE lower(username) = lower($1)', [username]);

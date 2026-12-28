@@ -1,16 +1,15 @@
 // load-demo-events.js
-// Loads the synthetic events in 5_demo_hotspot_events.sql into the database set in .env.
+// Loads the synthetic events in 5_demo_hotspot_events.sql into the database set in .env (or DATABASE_URL).
 // Old "[DEMO]" events are removed first, so it can be run again safely. Other events are not touched.
 //
 //   node docs/initial_setup/load-demo-events.js            -> load
 //   node docs/initial_setup/load-demo-events.js --remove   -> only remove
 const fs = require('fs');
 const path = require('path');
-require('dotenv').config({ path: path.join(__dirname, '..', '..', '.env'), quiet: true });
-const { Client } = require('pg');
+const createClient = require('./db-client');
 
 async function main() {
-  const client = new Client();   // PGHOST, PGUSER, PGPASSWORD, PGDATABASE
+  const client = createClient();
   await client.connect();
   try {
     const count = async (sql) => (await client.query(`SELECT count(*)::int AS n FROM ${sql}`)).rows[0].n;

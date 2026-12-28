@@ -1,0 +1,52 @@
+# Render Blueprint: the DiDE web site and its PostGIS database on the free plan.
+# Render Dashboard > New > Blueprint > choose this repository and branch.
+#
+# Continuous deployment: a new version goes live only after GitHub Actions has passed (checksPass).
+# HTTPS is provided by Render. No secret is stored in this file.
+services:
+  - type: web
+    name: dide-priority-hotspots
+    runtime: docker
+    plan: free
+    region: frankfurt
+    autoDeployTrigger: checksPass
+    healthCheckPath: /health
+    dockerCommand: sh docker/start-render.sh
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: dide-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: EMAIL_ENCRYPTION_KEY
+        generateValue: true
+      - key: PGPOOL_MAX
+        value: "10"
+      - key: SITE_TITLE
+        value: DiDe
+      - key: SITE_LOGO_URL
+        value: /DiDe-Logo.png
+      - key: MAP_INITIAL_LAT
+        value: "39.8656"
+      - key: MAP_INITIAL_LNG
+        value: "32.7339"
+      - key: MAP_INITIAL_ZOOM
+        value: "14"
+      - key: DEFAULT_LANG
+        value: TR
+      - key: CASE_STUDY
+        value: Hacettepe
+      - key: restrictGNSS
+        value: "False"
+      - key: OPEN_DATA
+        value: "False"
+      - key: EVENT_TYPE_VALIDITY_UNITS
+        value: days
+
+databases:
+  - name: dide-db
+    plan: free
+    region: frankfurt
+    databaseName: dide
+    postgresMajorVersion: "16"
