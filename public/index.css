@@ -6223,3 +6223,19 @@ path.grid-selected{ filter:drop-shadow(0 0 4px rgba(245,158,11,.75)); }
   padding:2px 8px; font-weight:700; color:#fff; background:#991b1b; border:2px solid #fff; border-radius:999px; box-shadow:none;
 }
 .leaflet-tooltip.hotspot-rank::before{ display:none; }
+
+/* ===================== Kısa tanıtım turu ===================== */
+#tour-open{ font-weight:600; }
+.tour-ring{
+  position:fixed; z-index:2147483000; border:2px solid #fff; border-radius:12px; box-shadow:0 0 0 200vmax rgba(15,23,42,.6);
+}
+.tour-ring-empty{ border:0; }
+.tour-box{
+  position:fixed; z-index:2147483001; box-sizing:border-box; width:min(360px, calc(100vw - 24px)); padding:16px;
+  color:var(--text); background:var(--surface, #fff); border-radius:12px; box-shadow:0 8px 30px rgba(0,0,0,.3);
+}
+.tour-box h2{ margin:0 0 6px; font-size:17px; }
+.tour-box p{ margin:0 0 14px; font-size:14px; line-height:1.5; }
+.tour-actions{ display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.tour-actions [hidden]{ display:none; }
+.tour-count{ margin-right:auto; font-size:13px; color:var(--muted); }

@@ -319,6 +319,7 @@ function createOrUpdateMapFromConfig() {
   ensureMapLegend(map);
   ensureSeverityControl();
   ensureHotspotControl();
+  ensureTourButton();
   try { refreshCompanyMarkers(); } catch (e) { console.warn('refreshCompanyMarkers', e); }
 }
 function loadToken() {
@@ -4977,6 +4978,145 @@ function drawHotspots(features, list){
     li.appendChild(btn);
     list.appendChild(li);
   });
+}
+
+/* ===================== Kısa tanıtım turu =====================
+   Her kullanıcıya, bu tarayıcıdaki ilk girişinde bir kez gösterilir; "Nasıl kullanılır?"
+   düğmesiyle yeniden açılır. Ekranda görünmeyen bir öğeyi anlatan adım atlanır. */
+const TOUR_KEY = 'dide_tour_seen_';
+const TOUR_STEPS = [
+  { key: 'tourWelcome' },
+  { key: 'tourLogin', target: '#btn-open-login' },
+  { key: 'tourLocation', target: '#btn-use-location' },
+  { key: 'tourForm', needs: '#btn-use-location' },         // hedefsiz; yalnızca olay ekleyebilene
+  { key: 'tourDetails', needs: '#btn-use-location' },
+  { key: 'tourSeverity', target: '.severity-filter' },
+  { key: 'tourHotspots', target: '#hotspot-toggle' },
+  { key: 'tourAgain', target: '#tour-open' }
+];
+let __tour = null;             // açık tur: { box, ring, steps, index, back }
+
+function isOnScreen(el){
+  if (!el || !el.checkVisibility({ visibilityProperty: true })) return false;
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 && r.right > 0 && r.left < innerWidth;
+}
+
+function ensureTourButton(){
+  const chips = qs('.severity-filter');
+  if (!chips || qs('#tour-open')) return;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.id = 'tour-open';
+  btn.className = 'severity-chip';
+  btn.setAttribute('data-i18n', 'tourOpen');
+  btn.textContent = t('tourOpen');
+  btn.addEventListener('click', openTour);
+  chips.appendChild(btn);
+}
+
+function startTourOnFirstLogin(){
+  const key = TOUR_KEY + currentUser.id;
+  try { if (localStorage.getItem(key)) return; } catch { return; }
+  // Giriş ekranı kapanıp harita yerleştikten sonra
+  setTimeout(() => {
+    if (__tour || !currentUser || TOUR_KEY + currentUser.id !== key || !isOnScreen(qs('#tour-open'))) return;
+    try { localStorage.setItem(key, '1'); } catch {}
+    openTour();
+  }, 900);
+}
+
+function openTour(){
+  if (__tour) return;
+  const ring = document.createElement('div');
+  ring.className = 'tour-ring';
+  const box = document.createElement('div');
+  box.className = 'tour-box';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  box.setAttribute('aria-labelledby', 'tour-title');
+  box.setAttribute('aria-describedby', 'tour-text');
+  box.innerHTML = `
+    <h2 id="tour-title"></h2>
+    <p id="tour-text"></p>
+    <div class="tour-actions">
+      <span class="tour-count"></span>
+      <button type="button" class="btn" data-tour="skip"></button>
+      <button type="button" class="btn" data-tour="prev"></button>
+      <button type="button" class="btn primary" data-tour="next"></button>
+    </div>`;
+  document.body.append(ring, box);
+  __tour = { box, ring, index: 0, back: document.activeElement, steps: TOUR_STEPS.filter(s => { const el = s.target || s.needs; return !el || isOnScreen(qs(el)); }) };
+  box.addEventListener('click', (e) => {
+    const action = e.target.closest('[data-tour]')?.dataset.tour;
+    if (action === 'skip') closeTour();
+    if (action === 'prev') showTourStep(__tour.index - 1);
+    if (action === 'next') showTourStep(__tour.index + 1);
+  });
+  document.addEventListener('keydown', tourKeys, true);
+  window.addEventListener('resize', placeTour);
+  window.addEventListener('languagechange', showTourStep);
+  showTourStep(0);
+}
+
+function closeTour(){
+  if (!__tour) return;
+  const { box, ring, back } = __tour;
+  __tour = null;
+  box.remove();
+  ring.remove();
+  document.removeEventListener('keydown', tourKeys, true);
+  window.removeEventListener('resize', placeTour);
+  window.removeEventListener('languagechange', showTourStep);
+  if (isOnScreen(back)) back.focus();
+}
+
+function tourKeys(e){
+  if (e.key === 'Escape') { e.stopPropagation(); closeTour(); return; }
+  if (e.key !== 'Tab') return;
+  // Tur açıkken Tab tuşu kutunun içinde kalır
+  const buttons = Array.from(__tour.box.querySelectorAll('button')).filter(b => !b.hidden);
+  const at = buttons.indexOf(document.activeElement);
+  e.preventDefault();
+  buttons[(at + (e.shiftKey ? -1 : 1) + buttons.length) % buttons.length].focus();
+}
+
+function showTourStep(index){
+  if (typeof index === 'number') __tour.index = index;      // dil değişince aynı adım yeniden yazılır
+  const { box, steps, index: i } = __tour;
+  if (i >= steps.length) { closeTour(); return; }
+  const button = (name) => box.querySelector(`[data-tour="${name}"]`);
+  box.querySelector('#tour-title').textContent = t(steps[i].key + 'Title');
+  // restrictGNSS=false ise haritaya tıklayarak da olay eklenebilir
+  const mapClick = steps[i].key === 'tourLocation' && !boolFromConfigValue(APP_CONFIG.restrictGnss);
+  box.querySelector('#tour-text').textContent = t(steps[i].key + 'Text') + (mapClick ? ' ' + t('tourMapClick') : '');
+  box.querySelector('.tour-count').textContent = `${i + 1} / ${steps.length}`;
+  const last = i === steps.length - 1;
+  button('skip').textContent = t('tourSkip');
+  button('skip').hidden = last;
+  button('prev').textContent = t('tourPrev');
+  button('prev').hidden = i === 0;
+  button('next').textContent = t(last ? 'tourDone' : 'tourNext');
+  placeTour();
+  button('next').focus();
+}
+
+// Anlatılan öğeyi çerçeveler, kutuyu onun üstüne ya da altına koyar (hedef yoksa ortaya)
+function placeTour(){
+  const { box, ring, steps, index } = __tour;
+  const el = steps[index].target && qs(steps[index].target);
+  const target = isOnScreen(el) ? el.getBoundingClientRect() : null;
+  const pad = target ? 6 : 0;
+  const r = target || { left: innerWidth / 2, top: innerHeight / 2, width: 0, height: 0, bottom: innerHeight / 2 };
+  ring.classList.toggle('tour-ring-empty', !target);
+  Object.assign(ring.style, {
+    left: r.left - pad + 'px', top: r.top - pad + 'px', width: r.width + 2 * pad + 'px', height: r.height + 2 * pad + 'px'
+  });
+  const w = box.offsetWidth, h = box.offsetHeight, gap = 12;
+  const keep = (v, size, full) => Math.max(gap, Math.min(v, full - size - gap));
+  const top = !target ? r.top - h / 2 : r.top > innerHeight / 2 ? r.top - pad - gap - h : r.bottom + pad + gap;
+  box.style.left = keep(r.left + r.width / 2 - w / 2, w, innerWidth) + 'px';
+  box.style.top = keep(top, h, innerHeight) + 'px';
 }
 
 function iconForEvent(evt){
@@ -11850,6 +11990,7 @@ function normalizeUploadUrl(u){
 async function loadExistingEvents(opts = {}) {
   const publicMode = !!opts.publicMode;
   syncHotspots(!publicMode && !!currentUser);
+  if (!publicMode && currentUser) startTourOnFirstLogin();
   
   if (publicMode) {
     const showGood = boolFromConfigValue(APP_CONFIG.showGoodEventsOnLogin);
