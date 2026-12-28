@@ -1,0 +1,21 @@
+# Secrets and local files must never get into the image
+.env
+.env.*
+.git
+.github
+node_modules
+npm-debug.log
+public/uploads
+.dide_cache
+osrm-data
+
+# Not needed to run the application
+Artillery-Analysis
+performance
+images
+qfield-DiDe
+case_study/Milano
+docker-compose*.yml
+Dockerfile
+.dockerignore
+*.md

@@ -1,0 +1,68 @@
+# Runs DiDE and its PostGIS database for local testing, with demo users and synthetic events:
+#
+#   docker compose -f docker-compose.app.yml up --build
+#
+# Then open http://localhost:8080 and sign in as cbs1 / 12345Aa!.
+# Supervisor account (asks for a password, shows a QR code for an authenticator app):
+#   docker compose -f docker-compose.app.yml exec app node docs/initial_setup/create-supervisor.js my_supervisor
+# Stop:                    docker compose -f docker-compose.app.yml down
+# Stop and delete the data: docker compose -f docker-compose.app.yml down -v
+#
+# docker-compose.yml is separate: it only runs the OSRM route calculation services.
+# The secrets below are for local testing only. Set your own for a public server.
+name: dide-app
+
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: dide
+      POSTGRES_PASSWORD: dide-local-only
+      POSTGRES_DB: dide
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      # Run in this order, only when the database is created for the first time
+      - ./docs/initial_setup/1_database_tables.sql:/docker-entrypoint-initdb.d/20_tables.sql:ro
+      - ./docs/initial_setup/2_example_experts.sql:/docker-entrypoint-initdb.d/30_users.sql:ro
+      - ./docker/demo_event_types.sql:/docker-entrypoint-initdb.d/40_event_types.sql:ro
+      - ./docs/initial_setup/5_demo_hotspot_events.sql:/docker-entrypoint-initdb.d/50_demo_events.sql:ro
+    healthcheck:
+      # -h: the temporary server used while the scripts above run does not listen on TCP
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U dide -d dide"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  app:
+    build: .
+    image: dide-app
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:3000"
+    environment:
+      PGHOST: db
+      PGUSER: dide
+      PGPASSWORD: dide-local-only
+      PGDATABASE: dide
+      PGPOOL_MAX: 20
+      CORS_ORIGIN: http://localhost:8080
+      JWT_SECRET: local-testing-only-change-on-a-real-server
+      EMAIL_ENCRYPTION_KEY: LocalTestingOnly0ChangeOnARealServer1
+      SITE_TITLE: DiDe
+      SITE_LOGO_URL: /DiDe-Logo.png
+      MAP_INITIAL_LAT: "39.8656"
+      MAP_INITIAL_LNG: "32.7339"
+      MAP_INITIAL_ZOOM: "14"
+      DEFAULT_LANG: TR
+      CASE_STUDY: Hacettepe
+      restrictGNSS: "False"
+      OPEN_DATA: "False"
+      EVENT_TYPE_VALIDITY_UNITS: days
+    volumes:
+      - uploads:/app/public/uploads
+
+volumes:
+  db-data:
+  uploads:
